@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}План закупок • СЭРТОС{% endblock %}
+{% block content %}
+
+<div class="flex items-center justify-between mb-6">
+  <div>
+    <h1 class="text-2xl font-bold text-slate-900">План закупок (ПГЗ)</h1>
+    <p class="text-sm text-slate-500">Загруженные позиции плана и их статус относительно портала госзакупок</p>
+  </div>
+</div>
+
+{% if import_result %}
+<div class="mb-6 bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm rounded-xl px-4 py-3">
+  ✅ Импорт завершён: создано {{ import_result.created }}, обновлено {{ import_result.updated }}
+  {% if import_result.skipped %}, пропущено строк: {{ import_result.skipped }}{% endif %}.
+  {% if import_result.targets %}Правил поиска сгенерировано автоматически: {{ import_result.targets }}.{% endif %}
+  Мониторинг по этой организации запущен — см. раздел «Мониторинг».
+</div>
+{% endif %}
+
+<!-- переключатель организации -->
+<div class="flex flex-wrap gap-2 mb-6">
+  <a href="?org_id=0&year={{ year }}&status={{ status }}"
+     class="px-4 py-2 rounded-lg text-sm font-medium transition {% if org_id == 0 %}bg-slate-900 text-white{% else %}bg-white border border-slate-200 text-slate-600 hover:border-slate-400{% endif %}">
+    Все организации
+  </a>
+  {% for o in orgs %}
+  <a href="?org_id={{ o.id }}&year={{ year }}&status={{ status }}"
+     class="px-4 py-2 rounded-lg text-sm font-medium transition {% if org_id == o.id %}bg-slate-900 text-white{% else %}bg-white border border-slate-200 text-slate-600 hover:border-slate-400{% endif %}">
+    План закупок {{ o.name }}
+  </a>
+  {% endfor %}
+</div>
+
+<!-- легенда статусов + счётчики -->
+<div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
+  {% for key, meta in status_meta.items() %}
+  <a href="?org_id={{ org_id }}&year={{ year }}&status={{ '' if status == key else key }}"
+     class="rounded-xl border p-3 text-center transition {% if status == key %}border-slate-900{% else %}border-slate-200{% endif %} bg-white hover:border-slate-400">
+    <div class="text-xs font-medium px-2 py-1 rounded-full inline-block {{ meta.badge }}">{{ meta.label }}</div>
+    <div class="text-xl font-bold text-slate-900 mt-2">{{ status_counts.get(key, 0) }}</div>
+  </a>
+  {% endfor %}
+</div>
+
+<!-- фильтр по году -->
+<form method="get" action="/plan" class="flex flex-wrap items-end gap-3 mb-6">
+  <input type="hidden" name="org_id" value="{{ org_id }}">
+  <div>
+    <label class="block text-xs font-medium text-slate-500 mb-1">Год плана</label>
+    <select name="year" onchange="this.form.submit()" class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
+      <option value="0" {% if year == 0 %}selected{% endif %}>Все годы</option>
+      {% for y in years %}
+      <option value="{{ y }}" {% if year == y %}selected{% endif %}>{{ y }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  {% if status %}
+  <input type="hidden" name="status" value="{{ status }}">
+  <a href="?org_id={{ org_id }}&year={{ year }}" class="text-xs text-slate-500 hover:underline pb-2">✕ сбросить фильтр статуса</a>
+  {% endif %}
+</form>
+
+{% if user.role == 'admin' %}
+<!-- загрузка файла ПГЗ -->
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm mb-8">
+  <div class="px-5 py-4 border-b border-slate-200 font-semibold text-slate-900">Загрузить файл ПГЗ</div>
+  <div class="p-5">
+    <p class="text-xs text-slate-500 mb-3">
+      Загружайте отдельно файл филиала и файл ЦА — каждый раз выбирая, к какой организации он относится.
+      Правила поиска (сумма + Код ТРУ) для этой организации будут сгенерированы автоматически из файла,
+      а мониторинг запустится сразу после загрузки. При повторной загрузке позиции обновятся по номеру «№»,
+      уже найденный статус закупки не сбросится.
+    </p>
+    <form method="post" action="/plan/import" enctype="multipart/form-data" class="flex flex-wrap items-end gap-3">
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">Организация</label>
+        <select name="organization_id" required class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
+          <option value="" disabled selected>Выберите…</option>
+          {% for o in orgs %}
+          <option value="{{ o.id }}">{{ o.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">Год плана</label>
+        <input type="number" name="plan_year" required value="{{ now_year if now_year else '' }}" placeholder="2026" class="w-28 border border-slate-300 rounded-lg px-3 py-2 text-sm">
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">Файл (.xlsx)</label>
+        <input type="file" name="file" accept=".xlsx" required class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
+      </div>
+      <button type="submit" class="bg-slate-900 text-white text-sm font-medium rounded-lg px-4 py-2 hover:bg-slate-800">⬆ Импортировать</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<!-- таблица позиций плана -->
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm">
+  <div class="px-5 py-4 border-b border-slate-200 font-semibold text-slate-900">Позиции плана ({{ rows|length }})</div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="bg-slate-50 text-slate-500 text-xs uppercase">
+        <tr>
+          <th class="text-left px-4 py-2">№</th>
+          <th class="text-left px-4 py-2">Наименование</th>
+          <th class="text-left px-4 py-2">Сумма</th>
+          <th class="text-left px-4 py-2">Плановый месяц</th>
+          <th class="text-left px-4 py-2">Статус</th>
+          <th class="text-left px-4 py-2">Лот на портале</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for r in rows %}
+        <tr class="hover:bg-slate-100/60 {{ r.meta.row }}">
+          <td class="px-4 py-2 whitespace-nowrap">{{ r.pp.item_no }}</td>
+          <td class="px-4 py-2 max-w-xl truncate" title="{{ r.pp.name }} — {{ r.pp.short_description }}">{{ r.pp.name }}</td>
+          <td class="px-4 py-2 whitespace-nowrap">{{ r.pp.amount }} ₸</td>
+          <td class="px-4 py-2 whitespace-nowrap">{{ month_names.get(r.pp.planned_month, r.pp.planned_month) }} {{ r.pp.plan_year }}</td>
+          <td class="px-4 py-2 whitespace-nowrap">
+            <span class="text-xs font-medium px-2 py-1 rounded-full inline-block {{ r.meta.badge }}">{{ r.meta.label }}</span>
+            {% if r.pp.lot_status_text %}
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ r.pp.lot_status_text }}</div>
+            {% endif %}
+          </td>
+          <td class="px-4 py-2 whitespace-nowrap">
+            {% if r.pp.matched_lot %}
+            <a href="{{ r.pp.matched_lot.url }}" target="_blank" class="text-blue-600 hover:underline">№{{ r.pp.matched_lot.announcement_number }} / лот {{ r.pp.matched_lot.lot_no }}</a>
+            {% else %}
+            <span class="text-slate-400">—</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="px-5 py-8 text-center text-slate-400">Позиций плана пока нет — загрузите файл ПГЗ выше</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% endblock %}

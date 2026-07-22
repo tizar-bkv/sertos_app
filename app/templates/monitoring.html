@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Мониторинг • СЭРТОС{% endblock %}
+{% block content %}
+
+<div class="flex items-center justify-between mb-6">
+  <div>
+    <h1 class="text-2xl font-bold text-slate-900">Мониторинг</h1>
+    <p class="text-sm text-slate-500">Статус проверки закупок по организациям</p>
+  </div>
+  <form method="get" action="/monitoring" class="flex items-center gap-2">
+    <select name="org_id" onchange="this.form.submit()" class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
+      <option value="0" {% if org_id == 0 %}selected{% endif %}>Все организации</option>
+      {% for o in orgs %}
+      <option value="{{ o.id }}" {% if org_id == o.id %}selected{% endif %}>{{ o.name }}</option>
+      {% endfor %}
+    </select>
+  </form>
+</div>
+
+<!-- карточки статуса по организациям -->
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-8" id="status-cards" hx-get="/api/status" hx-trigger="every 5s" hx-swap="none">
+  {% for s in statuses %}
+  {% if org_id == 0 or s.org.id == org_id %}
+  <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+    <div class="flex items-center justify-between mb-3">
+      <div class="font-semibold text-slate-900">{{ s.org.name }}</div>
+      {% if s.running %}
+        <span class="inline-flex items-center gap-1 text-xs font-medium text-amber-700 bg-amber-100 px-2 py-1 rounded-full">
+          <span class="w-2 h-2 bg-amber-500 rounded-full animate-pulse"></span> выполняется
+        </span>
+      {% elif s.last_run and s.last_run.status == 'success' %}
+        <span class="text-xs font-medium text-emerald-700 bg-emerald-100 px-2 py-1 rounded-full">успешно</span>
+      {% elif s.last_run and s.last_run.status == 'error' %}
+        <span class="text-xs font-medium text-red-700 bg-red-100 px-2 py-1 rounded-full">ошибка</span>
+      {% else %}
+        <span class="text-xs font-medium text-slate-500 bg-slate-100 px-2 py-1 rounded-full">нет данных</span>
+      {% endif %}
+    </div>
+    <div class="text-xs text-slate-500 space-y-1 mb-4">
+      <div>БИН: {{ s.org.bin }}</div>
+      {% if s.last_run %}
+        <div>Последний запуск: {{ s.last_run.started_at.strftime('%d.%m.%Y %H:%M') }}</div>
+        <div>Найдено лотов: {{ s.last_run.found_count }}</div>
+      {% else %}
+        <div>Запусков ещё не было</div>
+      {% endif %}
+    </div>
+    <button
+      hx-post="/api/run/{{ s.org.id }}"
+      hx-swap="none"
+      {% if s.running %}disabled{% endif %}
+      class="w-full text-sm font-medium rounded-lg py-2 transition
+        {% if s.running %}bg-slate-100 text-slate-400 cursor-not-allowed{% else %}bg-slate-900 text-white hover:bg-slate-800{% endif %}"
+      onclick="setTimeout(() => location.reload(), 800)">
+      {% if s.running %}Идёт проверка…{% else %}▶ Проверить сейчас{% endif %}
+    </button>
+  </div>
+  {% endif %}
+  {% endfor %}
+</div>
+
+<!-- история запусков -->
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm mb-8">
+  <div class="px-5 py-4 border-b border-slate-200 font-semibold text-slate-900">История запусков</div>
+  <div class="divide-y divide-slate-100 max-h-96 overflow-y-auto">
+    {% for r in runs %}
+    <details class="px-5 py-3">
+      <summary class="cursor-pointer flex items-center justify-between text-sm">
+        <span>
+          <span class="font-medium">{{ org_by_id[r.organization_id].name if r.organization_id in org_by_id else '—' }}</span>
+          <span class="text-slate-500"> — {{ r.started_at.strftime('%d.%m.%Y %H:%M:%S') }}</span>
+        </span>
+        <span class="text-xs font-medium px-2 py-0.5 rounded-full
+          {% if r.status == 'success' %}bg-emerald-100 text-emerald-700
+          {% elif r.status == 'error' %}bg-red-100 text-red-700
+          {% else %}bg-amber-100 text-amber-700{% endif %}">
+          {{ r.status }}{% if r.found_count %} · {{ r.found_count }} лот(ов){% endif %}
+        </span>
+      </summary>
+      <div hx-get="/api/run/{{ r.id }}/log" hx-trigger="toggle once from:closest details" class="mt-2 bg-slate-950 text-slate-200 rounded-lg p-3 overflow-x-auto max-h-72 overflow-y-auto">
+        загрузка лога…
+      </div>
+    </details>
+    {% else %}
+    <div class="px-5 py-8 text-center text-sm text-slate-400">Запусков пока не было</div>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- найденные / отправленные лоты -->
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm">
+  <div class="px-5 py-4 border-b border-slate-200 font-semibold text-slate-900">Отправленные лоты</div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="bg-slate-50 text-slate-500 text-xs uppercase">
+        <tr>
+          <th class="text-left px-5 py-2">Организация</th>
+          <th class="text-left px-5 py-2">Объявление</th>
+          <th class="text-left px-5 py-2">Лот</th>
+          <th class="text-left px-5 py-2">Наименование</th>
+          <th class="text-left px-5 py-2">Сумма</th>
+          <th class="text-left px-5 py-2">Код ТРУ</th>
+          <th class="text-left px-5 py-2">Отправлено</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for l in lots %}
+        <tr class="hover:bg-slate-50">
+          <td class="px-5 py-2 whitespace-nowrap">{{ org_by_id[l.organization_id].name if l.organization_id in org_by_id else '—' }}</td>
+          <td class="px-5 py-2 whitespace-nowrap"><a href="{{ l.url }}" target="_blank" class="text-blue-600 hover:underline">{{ l.announcement_number }}</a></td>
+          <td class="px-5 py-2 whitespace-nowrap">{{ l.lot_no }}</td>
+          <td class="px-5 py-2 max-w-xs truncate" title="{{ l.name }}">{{ l.name }}</td>
+          <td class="px-5 py-2 whitespace-nowrap">{{ l.amount }} ₸</td>
+          <td class="px-5 py-2 whitespace-nowrap">{{ l.tru }}</td>
+          <td class="px-5 py-2 whitespace-nowrap">{{ l.sent_at.strftime('%d.%m.%Y %H:%M') }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="px-5 py-8 text-center text-slate-400">Пока ничего не найдено</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% endblock %}

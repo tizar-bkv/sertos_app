@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block title %}Настройки • СЭРТОС{% endblock %}
+{% block content %}
+
+<h1 class="text-2xl font-bold text-slate-900 mb-1">Настройки</h1>
+<p class="text-sm text-slate-500 mb-8">Организации, правила поиска и пользователи</p>
+
+{% if reset_ok is not none %}
+<div class="mb-6 bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm rounded-xl px-4 py-3">
+  ✅ История проверок сброшена: {{ reset_ok }} объявлени(й) будут перепроверены заново при следующем прогоне.
+</div>
+{% endif %}
+
+<!-- ОРГАНИЗАЦИИ -->
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm mb-8">
+  <div class="px-5 py-4 border-b border-slate-200 font-semibold text-slate-900">Организации</div>
+  <div class="p-5 space-y-6">
+    {% for o in orgs %}
+    <div class="border border-slate-200 rounded-xl p-4">
+      <form method="post" action="/settings/organizations/{{ o.id }}/update" class="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
+        <div class="md:col-span-2">
+          <label class="block text-xs font-medium text-slate-500 mb-1">Название</label>
+          <input name="name" value="{{ o.name }}" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-500 mb-1">БИН заказчика</label>
+          <input name="bin" value="{{ o.bin }}" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-500 mb-1">TG токен</label>
+          <input name="tg_token" value="{{ o.tg_token }}" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-500 mb-1">TG chat_id</label>
+          <input name="tg_chat_id" value="{{ o.tg_chat_id }}" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-500 mb-1">Интервал, мин</label>
+          <input type="number" min="5" name="schedule_minutes" value="{{ o.schedule_minutes }}" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div class="md:col-span-6">
+          <label class="block text-xs font-medium text-slate-500 mb-1">Email доменной группы (дублирует уведомления из Telegram)</label>
+          <input type="email" name="notify_email" value="{{ o.notify_email or '' }}" placeholder="напр. zakupki@company.local" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+          <p class="text-xs text-slate-400 mt-1">Требует настроенный SMTP в .env (SMTP_HOST и т.д.). Оставьте пустым, если дублирование в почту не нужно.</p>
+        </div>
+        <div class="md:col-span-6">
+          <label class="block text-xs font-medium text-slate-500 mb-1">Ключевые слова в заголовках объявлений (через запятую)</label>
+          <input name="title_keywords" value="{{ o.title_keywords or '' }}" placeholder="напр. ЮВ РЦ ОВД, Юго-Восточн" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+          <p class="text-xs text-slate-400 mt-1">БИН на портале общий на всю компанию, поэтому по нему нельзя отличить филиал — по этим словам мы отсеиваем в заголовке объявления закупки ДРУГИХ филиалов, не открывая их лоты. Указывайте основу слова без окончания (напр. «Юго-Восточн», а не «Юго-Восточный») — иначе не совпадёт с другими падежами в заголовках («для Юго-Восточного филиала»). Оставьте пустым для организаций без явного упоминания в заголовках (например, ЦА) — тогда общие закупки всё равно попадут в обработку, а сумма+Код ТРУ разберутся, чьи это лоты.</p>
+        </div>
+        <div class="md:col-span-6 flex items-center justify-between mt-1">
+          <label class="flex items-center gap-2 text-sm text-slate-600">
+            <input type="checkbox" name="is_active" value="true" {% if o.is_active %}checked{% endif %} class="rounded">
+            Активна (участвует в автозапуске)
+          </label>
+          <div class="flex gap-2">
+            <button type="submit" class="bg-slate-900 text-white text-sm font-medium rounded-lg px-4 py-2 hover:bg-slate-800">Сохранить</button>
+          </div>
+        </div>
+      </form>
+      <div class="mt-2 flex items-center gap-4">
+        <form method="post" action="/settings/organizations/{{ o.id }}/delete" onsubmit="return confirm('Удалить организацию {{ o.name }} и все её данные?');">
+          <button type="submit" class="text-xs text-red-600 hover:underline">Удалить организацию</button>
+        </form>
+        <form method="post" action="/settings/organizations/{{ o.id }}/reset-processed" onsubmit="return confirm('Сбросить историю проверенных объявлений для {{ o.name }}? Следующий прогон заново проверит все объявления по текущим правилам поиска (может занять больше времени).');">
+          <button type="submit" class="text-xs text-slate-500 hover:underline">↻ Сбросить историю проверок (перепроверить всё по текущим правилам)</button>
+        </form>
+      </div>
+
+      <!-- правила ТРУ этой организации -->
+      <div class="mt-4 pt-4 border-t border-slate-100">
+        <div class="text-xs font-semibold text-slate-500 uppercase mb-2">Правила поиска (сумма + Код ТРУ)</div>
+        <div class="flex flex-wrap gap-2 mb-3">
+          {% for t in targets_by_org.get(o.id, []) %}
+          <span class="inline-flex items-center gap-2 bg-slate-100 text-slate-700 text-xs px-3 py-1.5 rounded-full">
+            {{ t.amount }} ₸ · {{ t.tru }}
+            <form method="post" action="/settings/targets/{{ t.id }}/delete" class="inline">
+              <button type="submit" class="text-slate-400 hover:text-red-600">✕</button>
+            </form>
+          </span>
+          {% else %}
+          <span class="text-xs text-slate-400">Правил пока нет</span>
+          {% endfor %}
+        </div>
+        <form method="post" action="/settings/organizations/{{ o.id }}/targets" class="flex gap-2">
+          <input name="amount" placeholder="Сумма, напр. 1380600.00" required class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm">
+          <input name="tru" placeholder="Код ТРУ, напр. 619010.451.000000" required class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm">
+          <button type="submit" class="bg-slate-100 text-slate-700 text-sm font-medium rounded-lg px-4 py-2 hover:bg-slate-200">+ Добавить</button>
+        </form>
+      </div>
+    </div>
+    {% else %}
+    <div class="text-sm text-slate-400 text-center py-6">Организаций пока нет — добавьте первую ниже</div>
+    {% endfor %}
+
+    <!-- форма новой организации -->
+    <div class="border border-dashed border-slate-300 rounded-xl p-4">
+      <div class="text-sm font-semibold text-slate-700 mb-3">+ Новая организация</div>
+      <form method="post" action="/settings/organizations" class="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
+        <input name="name" placeholder="Название (напр. ЮВРЦОВД)" required class="md:col-span-2 border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        <input name="bin" placeholder="БИН заказчика" required class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        <input name="tg_token" placeholder="TG токен" class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        <input name="tg_chat_id" placeholder="TG chat_id" class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        <input type="number" min="5" name="schedule_minutes" value="60" class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        <input type="email" name="notify_email" placeholder="Email доменной группы (необязательно)" class="md:col-span-6 border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        <input name="title_keywords" placeholder="Ключевые слова в заголовках, напр. ЮВ РЦ ОВД, Юго-Восточн" class="md:col-span-6 border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        <button type="submit" class="md:col-span-6 bg-slate-900 text-white text-sm font-medium rounded-lg px-4 py-2 hover:bg-slate-800 w-fit">Создать организацию</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ПОЛЬЗОВАТЕЛИ -->
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm">
+  <div class="px-5 py-4 border-b border-slate-200 font-semibold text-slate-900">Пользователи</div>
+  <div class="p-5">
+    <table class="w-full text-sm mb-4">
+      <thead class="text-xs text-slate-500 uppercase">
+        <tr><th class="text-left py-2">Логин</th><th class="text-left py-2">Роль</th><th></th></tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for u in users %}
+        <tr>
+          <td class="py-2">{{ u.username }}</td>
+          <td class="py-2">{{ 'Администратор' if u.role == 'admin' else 'Наблюдатель' }}</td>
+          <td class="py-2 text-right">
+            {% if u.id != user.id %}
+            <form method="post" action="/settings/users/{{ u.id }}/delete" onsubmit="return confirm('Удалить пользователя {{ u.username }}?');">
+              <button type="submit" class="text-xs text-red-600 hover:underline">Удалить</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <form method="post" action="/settings/users" class="flex flex-wrap gap-2 items-end border-t border-slate-100 pt-4">
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">Логин</label>
+        <input name="username" required class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">Пароль</label>
+        <input name="password" type="text" required class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">Роль</label>
+        <select name="role" class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
+          <option value="viewer">Наблюдатель (только мониторинг)</option>
+          <option value="admin">Администратор</option>
+        </select>
+      </div>
+      <button type="submit" class="bg-slate-900 text-white text-sm font-medium rounded-lg px-4 py-2 hover:bg-slate-800">+ Добавить пользователя</button>
+    </form>
+  </div>
+</div>
+
+{% endblock %}

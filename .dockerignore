@@ -1,0 +1,14 @@
+# Защита от случайного попадания секретов/данных в образ, даже если
+# Dockerfile когда-нибудь заменят на COPY . . вместо явного списка файлов.
+.env
+.env.*
+!.env.example
+data/
+logs/
+.git/
+__pycache__/
+*.pyc
+venv/
+.venv/
+.vscode/
+.idea/
