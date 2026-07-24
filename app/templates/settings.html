@@ -17,22 +17,34 @@
   <div class="p-5 space-y-6">
     {% for o in orgs %}
     <div class="border border-slate-200 rounded-xl p-4">
-      <form method="post" action="/settings/organizations/{{ o.id }}/update" class="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
+      <form method="post" action="/settings/organizations/{{ o.id }}/update" class="grid grid-cols-1 md:grid-cols-6 gap-3 items-end" onsubmit="return confirmSensitiveChanges(this);">
         <div class="md:col-span-2">
           <label class="block text-xs font-medium text-slate-500 mb-1">Название</label>
           <input name="name" value="{{ o.name }}" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
         </div>
         <div>
           <label class="block text-xs font-medium text-slate-500 mb-1">БИН заказчика</label>
-          <input name="bin" value="{{ o.bin }}" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+          <div class="flex gap-1">
+            <input name="bin" value="{{ o.bin }}" required readonly data-label="БИН заказчика"
+                   class="locked-field w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50 text-slate-500">
+            <button type="button" class="shrink-0 text-xs text-slate-500 border border-slate-300 rounded-lg px-2 hover:bg-slate-100" onclick="unlockField(this)">Изменить</button>
+          </div>
         </div>
         <div>
           <label class="block text-xs font-medium text-slate-500 mb-1">TG токен</label>
-          <input name="tg_token" value="{{ o.tg_token }}" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+          <div class="flex gap-1">
+            <input name="tg_token" value="{{ o.tg_token }}" readonly data-label="TG токен"
+                   class="locked-field w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50 text-slate-500">
+            <button type="button" class="shrink-0 text-xs text-slate-500 border border-slate-300 rounded-lg px-2 hover:bg-slate-100" onclick="unlockField(this)">Изменить</button>
+          </div>
         </div>
         <div>
           <label class="block text-xs font-medium text-slate-500 mb-1">TG chat_id</label>
-          <input name="tg_chat_id" value="{{ o.tg_chat_id }}" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+          <div class="flex gap-1">
+            <input name="tg_chat_id" value="{{ o.tg_chat_id }}" readonly data-label="TG chat_id"
+                   class="locked-field w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50 text-slate-500">
+            <button type="button" class="shrink-0 text-xs text-slate-500 border border-slate-300 rounded-lg px-2 hover:bg-slate-100" onclick="unlockField(this)">Изменить</button>
+          </div>
         </div>
         <div>
           <label class="block text-xs font-medium text-slate-500 mb-1">Интервал, мин</label>
@@ -47,6 +59,15 @@
           <label class="block text-xs font-medium text-slate-500 mb-1">Ключевые слова в заголовках объявлений (через запятую)</label>
           <input name="title_keywords" value="{{ o.title_keywords or '' }}" placeholder="напр. ЮВ РЦ ОВД, Юго-Восточн" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
           <p class="text-xs text-slate-400 mt-1">БИН на портале общий на всю компанию, поэтому по нему нельзя отличить филиал — по этим словам мы отсеиваем в заголовке объявления закупки ДРУГИХ филиалов, не открывая их лоты. Указывайте основу слова без окончания (напр. «Юго-Восточн», а не «Юго-Восточный») — иначе не совпадёт с другими падежами в заголовках («для Юго-Восточного филиала»). Оставьте пустым для организаций без явного упоминания в заголовках (например, ЦА) — тогда общие закупки всё равно попадут в обработку, а сумма+Код ТРУ разберутся, чьи это лоты.</p>
+        </div>
+        <div class="md:col-span-6">
+          <label class="block text-xs font-medium text-slate-500 mb-1">Искать объявления с даты (дд.мм.гггг)</label>
+          <div class="flex gap-2">
+            <input name="search_start_date" id="search_start_date_{{ o.id }}" value="{{ o.search_start_date or '' }}" placeholder="пусто = последние 30 дней" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+            <button type="button" class="shrink-0 text-xs text-slate-600 border border-slate-300 rounded-lg px-3 hover:bg-slate-100" onclick="document.getElementById('search_start_date_{{ o.id }}').value=''">Последние 30 дней</button>
+            <button type="button" class="shrink-0 text-xs text-slate-600 border border-slate-300 rounded-lg px-3 hover:bg-slate-100" onclick="setYearStart('search_start_date_{{ o.id }}')">С начала года</button>
+          </div>
+          <p class="text-xs text-slate-400 mt-1">По умолчанию (поле пустое) каждый прогон ищет только объявления за последние 30 дней — это и есть основной способ ускорить поиск. Укажите дату вручную (например, начало года), чтобы разово пересканировать более широкий период — короче 30 дней задать нельзя.</p>
         </div>
         <div class="md:col-span-6 flex items-center justify-between mt-1">
           <label class="flex items-center gap-2 text-sm text-slate-600">
@@ -70,17 +91,34 @@
       <!-- правила ТРУ этой организации -->
       <div class="mt-4 pt-4 border-t border-slate-100">
         <div class="text-xs font-semibold text-slate-500 uppercase mb-2">Правила поиска (сумма + Код ТРУ)</div>
-        <div class="flex flex-wrap gap-2 mb-3">
-          {% for t in targets_by_org.get(o.id, []) %}
-          <span class="inline-flex items-center gap-2 bg-slate-100 text-slate-700 text-xs px-3 py-1.5 rounded-full">
-            {{ t.amount }} ₸ · {{ t.tru }}
-            <form method="post" action="/settings/targets/{{ t.id }}/delete" class="inline">
-              <button type="submit" class="text-slate-400 hover:text-red-600">✕</button>
-            </form>
-          </span>
-          {% else %}
-          <span class="text-xs text-slate-400">Правил пока нет</span>
-          {% endfor %}
+        <div class="border border-slate-200 rounded-lg overflow-hidden mb-3">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-50 text-xs text-slate-500 uppercase">
+              <tr>
+                <th class="text-left px-3 py-2">Сумма</th>
+                <th class="text-left px-3 py-2">Код ТРУ</th>
+                <th class="text-left px-3 py-2">Источник</th>
+                <th class="px-3 py-2"></th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              {% for t in targets_by_org.get(o.id, []) %}
+              <tr class="hover:bg-slate-50">
+                <td class="px-3 py-2 whitespace-nowrap">{{ t.amount }} ₸</td>
+                <td class="px-3 py-2 whitespace-nowrap font-mono text-xs">{{ t.tru }}</td>
+                <td class="px-3 py-2 whitespace-nowrap text-xs text-slate-400">{{ 'из ПГЗ' if t.from_pgz else 'вручную' }}</td>
+                <td class="px-3 py-2 text-right">
+                  <form method="post" action="/settings/targets/{{ t.id }}/delete" class="inline"
+                        onsubmit="return confirm('Удалить правило {{ t.amount }} ₸ · {{ t.tru }}? Отменить нельзя.');">
+                    <button type="submit" class="text-xs text-slate-400 hover:text-red-600">✕ Удалить</button>
+                  </form>
+                </td>
+              </tr>
+              {% else %}
+              <tr><td colspan="4" class="px-3 py-3 text-center text-xs text-slate-400">Правил пока нет</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
         </div>
         <form method="post" action="/settings/organizations/{{ o.id }}/targets" class="flex gap-2">
           <input name="amount" placeholder="Сумма, напр. 1380600.00" required class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm">
@@ -104,9 +142,44 @@
         <input type="number" min="5" name="schedule_minutes" value="60" class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
         <input type="email" name="notify_email" placeholder="Email доменной группы (необязательно)" class="md:col-span-6 border border-slate-300 rounded-lg px-3 py-2 text-sm">
         <input name="title_keywords" placeholder="Ключевые слова в заголовках, напр. ЮВ РЦ ОВД, Юго-Восточн" class="md:col-span-6 border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        <input name="search_start_date" placeholder="Искать объявления с (дд.мм.гггг, пусто = последние 30 дней)" class="md:col-span-6 border border-slate-300 rounded-lg px-3 py-2 text-sm">
         <button type="submit" class="md:col-span-6 bg-slate-900 text-white text-sm font-medium rounded-lg px-4 py-2 hover:bg-slate-800 w-fit">Создать организацию</button>
       </form>
     </div>
+  </div>
+</div>
+
+<!-- ЗАГРУЗКА ПЛАНА ПГЗ -->
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm mb-8">
+  <div class="px-5 py-4 border-b border-slate-200 font-semibold text-slate-900">Загрузить файл ПГЗ</div>
+  <div class="p-5">
+    <p class="text-xs text-slate-500 mb-3">
+      Загружайте отдельно файл филиала и файл ЦА — каждый раз выбирая, к какой организации он относится.
+      Правила поиска (сумма + Код ТРУ) для этой организации будут сгенерированы автоматически из файла,
+      а мониторинг запустится сразу после загрузки. При повторной загрузке позиции обновятся по номеру «№»,
+      но лишние позиции от предыдущей ошибочной загрузки не удалятся — для этого используйте «Удалить план»
+      в разделе «План закупок».
+    </p>
+    <form method="post" action="/plan/import" enctype="multipart/form-data" class="flex flex-wrap items-end gap-3">
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">Организация</label>
+        <select name="organization_id" required class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
+          <option value="" disabled selected>Выберите…</option>
+          {% for o in orgs %}
+          <option value="{{ o.id }}">{{ o.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">Год плана</label>
+        <input type="number" name="plan_year" required value="{{ now_year if now_year else '' }}" placeholder="2026" class="w-28 border border-slate-300 rounded-lg px-3 py-2 text-sm">
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">Файл (.xlsx)</label>
+        <input type="file" name="file" accept=".xlsx" required class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
+      </div>
+      <button type="submit" class="bg-slate-900 text-white text-sm font-medium rounded-lg px-4 py-2 hover:bg-slate-800">⬆ Импортировать</button>
+    </form>
   </div>
 </div>
 
@@ -155,4 +228,26 @@
   </div>
 </div>
 
+<script>
+function unlockField(btn) {
+  const input = btn.previousElementSibling;
+  input.readOnly = false;
+  input.classList.remove('bg-slate-50', 'text-slate-500');
+  input.focus();
+  btn.textContent = 'Изменяется…';
+  btn.disabled = true;
+}
+
+function confirmSensitiveChanges(form) {
+  const unlocked = form.querySelectorAll('.locked-field:not([readonly])');
+  if (unlocked.length === 0) return true;
+  const labels = Array.from(unlocked).map(el => el.dataset.label).join(', ');
+  return confirm('Вы точно хотите изменить: ' + labels + '? Это чувствительные поля, ошибка здесь остановит уведомления или поиск.');
+}
+
+function setYearStart(inputId) {
+  const input = document.getElementById(inputId);
+  input.value = '01.01.' + new Date().getFullYear();
+}
+</script>
 {% endblock %}

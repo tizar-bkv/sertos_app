@@ -1,26 +1,36 @@
 """Статусы позиций Плана государственных закупок (ПГЗ) и их сопоставление
 с уже найденными на портале лотами (SentLot).
 
-Логика статуса (4 состояния, которые видит пользователь в разделе
+Логика статуса (состояния, которые видит пользователь в разделе
 «План закупок»):
 
-1. planned  — «Запланирована»            (нейтральный, ещё далеко до месяца)
-2. soon     — «Скоро объявление»          (до планового месяца остался порог)
-3. announced— «Объявлена на портале»       (нашли совпадающий лот, победитель
-                                             ещё не определён)
-4. completed— «Завершена»                  (в тексте статуса лота — победитель
-                                             определён / договор заключён)
-5. reannounce — «Требуется повторное объявление» (закупка признана
-                                             несостоявшейся)
+1. planned    — «Запланирована»                   (в ПГЗ, лот ещё не найден)
+2. announced  — «Объявлена на портале»              (нашли совпадающий лот,
+                                                      победитель ещё не определён)
+3. attention  — «Требует внимания»                   (см. ниже — два независимых
+                                                      триггера)
+4. completed  — «Завершена»                          (в тексте статуса лота —
+                                                      победитель определён /
+                                                      договор заключён)
+5. reannounce — «Требуется повторное объявление»     (закупка признана
+                                                      несостоявшейся)
 
-"planned" в интерфейсе не входит в исходные 4 пункта ТЗ — это просто
-базовое состояние «ещё рано», из которого позиция переходит в «Скоро
-объявление», когда до начала планового месяца остаётся PGZ_SOON_THRESHOLD_DAYS
-дней. Порог сейчас = 1 день (так попросил заказчик) — если понадобится
-другое поведение, достаточно поменять константу ниже, менять код в других
-местах не нужно.
+Статус "Скоро объявление" убран по просьбе заказчика — он путал с реальным
+дедлайном подачи заявок и не нёс отдельного действия (никто его вручную не
+проставлял). Позиция теперь идёт сразу "Запланирована" -> "Объявлена на
+портале".
+
+"attention" срабатывает по ДВУМ независимым причинам:
+  а) текст статуса лота на портале явно исключительный (см. STATUS_STEMS
+     ниже: "на обжаловании", "приостановлено", "пересмотр итогов" и т.п.);
+  б) до конца приёма заявок остаётся меньше PGZ_DEADLINE_ATTENTION_HOURS
+     часов, а финальный исход (completed/reannounce) ещё не определён —
+     считается "на лету" от application_deadline (см. SentLot), а не от
+     момента последнего прогона мониторинга, поэтому индикатор актуален
+     даже между прогонами. Как только на портале появляется реальный текст
+     исхода — он всегда побеждает дедлайн-триггер (см. compute_status).
 """
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
@@ -28,12 +38,13 @@ from .models import PlannedPurchase, SentLot
 
 # ---------------------------------------------------------------- настройки
 
-# За сколько дней до 1-го числа планового месяца показывать "Скоро объявление".
-PGZ_SOON_THRESHOLD_DAYS = 1
-
 # Допуск при сопоставлении суммы позиции плана с суммой найденного лота
 # (goszakup иногда округляет копейки/НДС чуть иначе). 1% — разумный запас.
 AMOUNT_MATCH_TOLERANCE_PCT = 0.01
+
+# За сколько часов до окончания приёма заявок показывать "Требует внимания"
+# по дедлайну (независимо от текста статуса лота).
+PGZ_DEADLINE_ATTENTION_HOURS = 24
 
 # Официальный справочник статусов объявлений/лотов goszakup.gov.kz (это же
 # список значений фильтра "Статус" на странице поиска объявлений —
@@ -215,28 +226,32 @@ def relink_planned_purchases(db: Session, org_id: int) -> int:
     return matched
 
 
-def compute_status(pp: PlannedPurchase, today: date | None = None) -> str:
-    """Возвращает один из: planned / soon / announced / attention / completed / reannounce."""
+def compute_status(pp: PlannedPurchase) -> str:
+    """Возвращает один из: planned / announced / attention / completed / reannounce.
+
+    "attention" может прийти из двух мест: уже посчитанный final_state
+    (текст статуса лота — обжалование/приостановлено/пересмотр итогов, см.
+    STATUS_STEMS) либо, если final_state ещё не определён, дедлайн подачи
+    заявок у привязанного лота (< PGZ_DEADLINE_ATTENTION_HOURS часов) —
+    это вычисляется прямо сейчас, от текущего времени, а не от момента
+    последнего прогона мониторинга, поэтому индикатор не "протухает" между
+    прогонами. Как только на портале появится реальный текст исхода —
+    final_state его перекроет при следующем прогоне, дедлайн-триггер сам
+    исчезнет."""
     if pp.final_state in ("completed", "reannounce", "attention"):
         return pp.final_state
     if pp.matched_lot_id:
+        deadline = getattr(pp.matched_lot, "application_deadline", None) if pp.matched_lot else None
+        if deadline:
+            remaining = deadline - datetime.utcnow()
+            if timedelta(0) < remaining <= timedelta(hours=PGZ_DEADLINE_ATTENTION_HOURS):
+                return "attention"
         return "announced"
-
-    today = today or date.today()
-    try:
-        planned_first = date(pp.plan_year, pp.planned_month, 1)
-    except (TypeError, ValueError):
-        return "planned"
-
-    soon_from = planned_first - timedelta(days=PGZ_SOON_THRESHOLD_DAYS)
-    if today >= soon_from:
-        return "soon"
     return "planned"
 
 
 STATUS_META = {
     "planned":    {"label": "Запланирована",                    "badge": "bg-slate-100 text-slate-600",   "row": ""},
-    "soon":       {"label": "Скоро объявление",                  "badge": "bg-amber-100 text-amber-700",   "row": "bg-amber-50"},
     "announced":  {"label": "Объявлена на портале",               "badge": "bg-blue-100 text-blue-700",     "row": "bg-blue-50"},
     "attention":  {"label": "Требует внимания",                   "badge": "bg-orange-100 text-orange-700", "row": "bg-orange-50"},
     "completed":  {"label": "Завершена",                          "badge": "bg-emerald-100 text-emerald-700", "row": "bg-emerald-50"},
@@ -248,10 +263,9 @@ STATUS_META = {
 PRIORITY_ORDER = {
     "reannounce": 0,
     "attention": 1,
-    "soon": 2,
-    "announced": 3,
-    "planned": 4,
-    "completed": 5,
+    "announced": 2,
+    "planned": 3,
+    "completed": 4,
 }
 
 MONTH_NAMES_RU = {
@@ -260,8 +274,8 @@ MONTH_NAMES_RU = {
 }
 
 
-def status_meta_for(pp: PlannedPurchase, today: date | None = None) -> dict:
-    key = compute_status(pp, today)
+def status_meta_for(pp: PlannedPurchase) -> dict:
+    key = compute_status(pp)
     meta = dict(STATUS_META[key])
     meta["key"] = key
     return meta

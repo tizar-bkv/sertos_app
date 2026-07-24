@@ -18,6 +18,13 @@
 </div>
 {% endif %}
 
+{% if delete_result %}
+<div class="mb-6 bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm rounded-xl px-4 py-3">
+  ✅ План удалён: позиций — {{ delete_result.plan_deleted }}, авто-правил поиска, которые больше ничем не подтверждены — {{ delete_result.targets_deleted }}.
+  Можно загружать корректный файл заново.
+</div>
+{% endif %}
+
 <!-- переключатель организации -->
 <div class="flex flex-wrap gap-2 mb-6">
   <a href="?org_id=0&year={{ year }}&status={{ status }}"
@@ -44,56 +51,33 @@
 </div>
 
 <!-- фильтр по году -->
-<form method="get" action="/plan" class="flex flex-wrap items-end gap-3 mb-6">
-  <input type="hidden" name="org_id" value="{{ org_id }}">
-  <div>
-    <label class="block text-xs font-medium text-slate-500 mb-1">Год плана</label>
-    <select name="year" onchange="this.form.submit()" class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
-      <option value="0" {% if year == 0 %}selected{% endif %}>Все годы</option>
-      {% for y in years %}
-      <option value="{{ y }}" {% if year == y %}selected{% endif %}>{{ y }}</option>
-      {% endfor %}
-    </select>
-  </div>
-  {% if status %}
-  <input type="hidden" name="status" value="{{ status }}">
-  <a href="?org_id={{ org_id }}&year={{ year }}" class="text-xs text-slate-500 hover:underline pb-2">✕ сбросить фильтр статуса</a>
+<div class="flex flex-wrap items-end gap-3 mb-6">
+  <form method="get" action="/plan" class="flex flex-wrap items-end gap-3">
+    <input type="hidden" name="org_id" value="{{ org_id }}">
+    <div>
+      <label class="block text-xs font-medium text-slate-500 mb-1">Год плана</label>
+      <select name="year" onchange="this.form.submit()" class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
+        <option value="0" {% if year == 0 %}selected{% endif %}>Все годы</option>
+        {% for y in years %}
+        <option value="{{ y }}" {% if year == y %}selected{% endif %}>{{ y }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% if status %}
+    <input type="hidden" name="status" value="{{ status }}">
+    <a href="?org_id={{ org_id }}&year={{ year }}" class="text-xs text-slate-500 hover:underline pb-2">✕ сбросить фильтр статуса</a>
+    {% endif %}
+  </form>
+  {% if user.role == 'admin' and org_id and year %}
+  <form method="post" action="/plan/{{ org_id }}/{{ year }}/delete" class="ml-auto"
+        onsubmit="return confirm('Удалить ВСЕ позиции плана «{{ org_by_id.get(org_id).name if org_by_id.get(org_id) else org_id }}» за {{ year }} год? Это нельзя отменить — используйте, если загрузили не тот файл, и затем загрузите правильный.');">
+    <button type="submit" class="text-xs text-red-600 hover:underline pb-2">🗑 Удалить план «{{ org_by_id.get(org_id).name if org_by_id.get(org_id) else org_id }}» за {{ year }} год</button>
+  </form>
   {% endif %}
-</form>
+</div>
 
 {% if user.role == 'admin' %}
-<!-- загрузка файла ПГЗ -->
-<div class="bg-white rounded-xl border border-slate-200 shadow-sm mb-8">
-  <div class="px-5 py-4 border-b border-slate-200 font-semibold text-slate-900">Загрузить файл ПГЗ</div>
-  <div class="p-5">
-    <p class="text-xs text-slate-500 mb-3">
-      Загружайте отдельно файл филиала и файл ЦА — каждый раз выбирая, к какой организации он относится.
-      Правила поиска (сумма + Код ТРУ) для этой организации будут сгенерированы автоматически из файла,
-      а мониторинг запустится сразу после загрузки. При повторной загрузке позиции обновятся по номеру «№»,
-      уже найденный статус закупки не сбросится.
-    </p>
-    <form method="post" action="/plan/import" enctype="multipart/form-data" class="flex flex-wrap items-end gap-3">
-      <div>
-        <label class="block text-xs font-medium text-slate-500 mb-1">Организация</label>
-        <select name="organization_id" required class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
-          <option value="" disabled selected>Выберите…</option>
-          {% for o in orgs %}
-          <option value="{{ o.id }}">{{ o.name }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div>
-        <label class="block text-xs font-medium text-slate-500 mb-1">Год плана</label>
-        <input type="number" name="plan_year" required value="{{ now_year if now_year else '' }}" placeholder="2026" class="w-28 border border-slate-300 rounded-lg px-3 py-2 text-sm">
-      </div>
-      <div>
-        <label class="block text-xs font-medium text-slate-500 mb-1">Файл (.xlsx)</label>
-        <input type="file" name="file" accept=".xlsx" required class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
-      </div>
-      <button type="submit" class="bg-slate-900 text-white text-sm font-medium rounded-lg px-4 py-2 hover:bg-slate-800">⬆ Импортировать</button>
-    </form>
-  </div>
-</div>
+<p class="text-xs text-slate-400 mb-6">Загрузка файла ПГЗ перенесена в <a href="/settings" class="underline hover:text-slate-600">Настройки</a>.</p>
 {% endif %}
 
 <!-- таблица позиций плана -->

@@ -49,6 +49,46 @@ def sync_targets_from_plan(db: Session, organization_id: int, plan_year: int) ->
     return created
 
 
+def delete_plan(db: Session, organization_id: int, plan_year: int) -> dict:
+    """Полностью удаляет позиции плана закупок организации за указанный год —
+    на случай ошибочной загрузки не того файла (напр. весь ПГЗ компании
+    вместо откорректированного файла филиала). Обычная повторная загрузка
+    (import_rows) — это upsert по "№", она обновляет/добавляет позиции из
+    нового файла, но НИКОГДА не удаляет лишние, оставшиеся от предыдущей
+    ошибочной загрузки — поэтому для отката нужна отдельная функция.
+
+    Заодно вычищает авто-правила поиска (Target.from_pgz=True), у которых
+    после удаления не осталось ни одной позиции плана организации с такой
+    же парой (сумма, Код ТРУ) — иначе эти правила остаются в поиске
+    навсегда и продолжают дёргать вкладку "Лоты" для чужих объявлений.
+    Правила, добавленные вручную (from_pgz=False), не трогает никогда."""
+    deleted_purchases = db.query(PlannedPurchase).filter(
+        PlannedPurchase.organization_id == organization_id,
+        PlannedPurchase.plan_year == plan_year,
+    ).delete(synchronize_session=False)
+    db.commit()
+
+    remaining_pairs = {
+        (pp.tru, pp.amount)
+        for pp in db.query(PlannedPurchase).filter(
+            PlannedPurchase.organization_id == organization_id,
+        ).all()
+        if pp.tru and pp.amount
+    }
+
+    deleted_targets = 0
+    for t in db.query(Target).filter(
+        Target.organization_id == organization_id,
+        Target.from_pgz.is_(True),
+    ).all():
+        if (t.tru, t.amount) not in remaining_pairs:
+            db.delete(t)
+            deleted_targets += 1
+    db.commit()
+
+    return {"deleted_purchases": deleted_purchases, "deleted_targets": deleted_targets}
+
+
 def reset_processed_announcements(db: Session, organization_id: int) -> int:
     """Сбрасывает историю "уже просмотренных" объявлений организации.
 

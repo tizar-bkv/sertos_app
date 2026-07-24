@@ -27,6 +27,11 @@ class Organization(Base):
     title_keywords = Column(String, default="")       # алиасы через запятую, напр. "ЮВ РЦ ОВД, Юго-Восточный" —
                                                         # по ним отсеиваем в заголовке объявления чужие филиалы,
                                                         # т.к. БИН общий на всю компанию и разные филиалы не различает
+    search_start_date = Column(String, nullable=True)  # "дд.мм.гггг" — с какой даты искать объявления на
+                                                        # goszakup. Если пусто — по умолчанию берём скользящее
+                                                        # окно "сегодня минус 30 дней" (см. resolve_search_start_date
+                                                        # в monitor.py). Задать вручную, например, "01.01.2026",
+                                                        # чтобы разово пересканировать более широкий период.
 
     targets = relationship("Target", back_populates="organization", cascade="all, delete-orphan")
 
@@ -74,6 +79,10 @@ class SentLot(Base):
     status = Column(String)
     url = Column(String)
     sent_at = Column(DateTime, default=datetime.utcnow)
+    application_deadline = Column(DateTime, nullable=True)  # окончание приёма заявок (UTC),
+                                                             # распарсено из счётчика #asNeeded в
+                                                             # модалке лота; используется только для
+                                                             # статуса "Требует внимания" (< 24ч)
 
     __table_args__ = (
         UniqueConstraint("organization_id", "lot_key", name="uq_org_lot"),

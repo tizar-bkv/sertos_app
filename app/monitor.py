@@ -7,7 +7,7 @@
 """
 import re
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeoutError
 from sqlalchemy.orm import Session
@@ -55,6 +55,63 @@ def build_search_url(org_bin: str, start_date: str = None) -> str:
         f"filter%5Bstart_date_from%5D={start_date}&"
         f"count_record={PAGE_SIZE}"
     )
+
+
+# Минимальная глубина поиска — та же, что заказчик просил для UI-поля
+# "с какой даты искать": уже отправленные лоты защищены от дублей через
+# SentLot/ProcessedAnnouncement, так что сокращать окно ниже этого порога
+# рискованно (можно упустить объявление, опубликованное на границе окна).
+MIN_SEARCH_WINDOW_DAYS = 30
+
+
+def resolve_search_start_date(org) -> str:
+    """Дата "с" для build_search_url на основе настройки организации:
+    - Organization.search_start_date задана вручную (напр. "01.01.2026" для
+      разового широкого пересканирования) — используем её как есть;
+    - не задана — скользящее окно по умолчанию: сегодня минус
+      MIN_SEARCH_WINDOW_DAYS дней. Это и есть основной рычаг скорости —
+      обычный прогон ищет только среди объявлений последнего месяца, а не
+      по всему году, как было раньше."""
+    manual = (getattr(org, "search_start_date", None) or "").strip()
+    if manual:
+        return manual
+    since = datetime.now() - timedelta(days=MIN_SEARCH_WINDOW_DAYS)
+    return since.strftime("%d.%m.%Y")
+
+
+# Форма счётчика "Оставшееся время" в модалке лота (id="asNeeded" на
+# goszakup, библиотека countdown.js): "1 День, 2 Часа, 21 Минута, 15 Секунд".
+# Совпадение по первым буквам основы слова — переживает разные окончания
+# (Часа/Часов, Минута/Минуты/Минут и т.п.), см. пояснение ниже по каждой
+# группе.
+_DEADLINE_DAYS_RE = re.compile(r"(\d+)\s*Д", re.IGNORECASE)
+_DEADLINE_HOURS_RE = re.compile(r"(\d+)\s*Час", re.IGNORECASE)
+_DEADLINE_MINUTES_RE = re.compile(r"(\d+)\s*Минут", re.IGNORECASE)
+_DEADLINE_SECONDS_RE = re.compile(r"(\d+)\s*Секунд", re.IGNORECASE)
+
+
+def parse_deadline_countdown(text: str, now: datetime = None) -> "datetime | None":
+    """Парсит текст счётчика "Оставшееся время" в абсолютный дедлайн (UTC-
+    naive, той же шкалы, что и datetime.utcnow() в остальной БД). Возвращает
+    None, если в тексте нет ни одного распознанного числа — например, приём
+    заявок уже закрыт и виджет показывает другой текст, или виджета вообще
+    нет на странице. now передаётся явно только в тестах."""
+    if not text:
+        return None
+    d = _DEADLINE_DAYS_RE.search(text)
+    h = _DEADLINE_HOURS_RE.search(text)
+    m = _DEADLINE_MINUTES_RE.search(text)
+    s = _DEADLINE_SECONDS_RE.search(text)
+    if not any((d, h, m, s)):
+        return None
+    delta = timedelta(
+        days=int(d.group(1)) if d else 0,
+        hours=int(h.group(1)) if h else 0,
+        minutes=int(m.group(1)) if m else 0,
+        seconds=int(s.group(1)) if s else 0,
+    )
+    base = now or datetime.utcnow()
+    return base + delta
 
 
 def extract_announcements_from_search(page, log):
@@ -179,6 +236,16 @@ def get_lot_details(page, lot_link_locator):
 
         if tru_val and not data.get("Код ТРУ", "").strip():
             data["Код ТРУ"] = tru_val
+
+        # "Оставшееся время" до конца приёма заявок — не таблица th/td, а
+        # виджет-счётчик (#asNeeded, countdown.js), поэтому читаем отдельно.
+        # Используется только для статуса "Требует внимания" (< 24ч).
+        try:
+            countdown = modal.locator("#asNeeded").first
+            if countdown.count():
+                data["_deadline_dt"] = parse_deadline_countdown(countdown.inner_text().strip())
+        except Exception:
+            pass
 
         close_btn = modal.locator("button.close[data-dismiss='modal']").first
         if close_btn.count():
@@ -386,7 +453,10 @@ def run_monitor_for_org(org_id: int):
         }
         log(f"[СОСТОЯНИЕ] Уже обработано объявлений: {len(processed_numbers)}, отправлено лотов: {len(sent_keys)}")
 
-        search_url = build_search_url((org.bin or "").strip())
+        start_date = resolve_search_start_date(org)
+        search_url = build_search_url((org.bin or "").strip(), start_date=start_date)
+        log(f"[НАСТРОЙКИ] Ищу объявления с {start_date}"
+            + (" (задано вручную)" if (org.search_start_date or "").strip() else f" (по умолчанию, последние {MIN_SEARCH_WINDOW_DAYS} дней)"))
         total_found = 0
         skipped_other_org = 0
 
@@ -489,6 +559,7 @@ def run_monitor_for_org(org_id: int):
                             tru=tru,
                             status=status_txt,
                             url=lots_url,
+                            application_deadline=details.get("_deadline_dt"),
                         ))
                         db.commit()
 

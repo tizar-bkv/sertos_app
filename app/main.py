@@ -1,6 +1,6 @@
 import os
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import FastAPI, Request, Depends, Form, HTTPException, UploadFile, File
 from fastapi.responses import RedirectResponse, HTMLResponse
@@ -23,7 +23,9 @@ Base.metadata.create_all(bind=engine)
 ensure_column("targets", "from_pgz", "BOOLEAN DEFAULT 0")
 ensure_column("organizations", "title_keywords", "TEXT DEFAULT ''")
 ensure_column("organizations", "notify_email", "TEXT DEFAULT ''")
+ensure_column("organizations", "search_start_date", "TEXT")
 ensure_column("users", "auth_source", "TEXT DEFAULT 'local'")
+ensure_column("sent_lots", "application_deadline", "DATETIME")
 
 app = FastAPI(title="СЭРТОС • Мониторинг госзакупок")
 app.add_middleware(SessionMiddleware, secret_key=os.getenv("SECRET_KEY", "dev-secret-change-me"))
@@ -184,8 +186,27 @@ def settings_page(request: Request, reset_ok: int = None, db: Session = Depends(
     targets_by_org = {o.id: db.query(Target).filter(Target.organization_id == o.id).all() for o in orgs}
     return templates.TemplateResponse("settings.html", {
         "request": request, "user": user, "orgs": orgs, "users": users, "targets_by_org": targets_by_org,
-        "reset_ok": reset_ok,
+        "reset_ok": reset_ok, "now_year": datetime.now().year,
     })
+
+
+def _validate_search_start_date(raw: str) -> str:
+    """Пустая строка — ок (значит "по умолчанию, последние 30 дней", см.
+    resolve_search_start_date в monitor.py). Если дата задана вручную —
+    проверяем формат дд.мм.гггг и что окно поиска не короче 30 дней (нельзя
+    случайно сузить период сильнее минимума, который сам заказчик просил)."""
+    from .monitor import MIN_SEARCH_WINDOW_DAYS
+    raw = (raw or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = datetime.strptime(raw, "%d.%m.%Y").date()
+    except ValueError:
+        raise HTTPException(400, "Дата должна быть в формате дд.мм.гггг")
+    min_start = (datetime.now() - timedelta(days=MIN_SEARCH_WINDOW_DAYS)).date()
+    if parsed > min_start:
+        raise HTTPException(400, f"Минимальный период поиска — {MIN_SEARCH_WINDOW_DAYS} дней, укажите дату не позднее {min_start.strftime('%d.%m.%Y')}")
+    return raw
 
 
 @app.post("/settings/organizations")
@@ -198,6 +219,7 @@ def create_org(
     notify_email: str = Form(""),
     schedule_minutes: int = Form(60),
     title_keywords: str = Form(""),
+    search_start_date: str = Form(""),
     db: Session = Depends(get_db),
 ):
     require_admin(request, db)
@@ -205,6 +227,7 @@ def create_org(
         name=name, bin=bin.strip(), tg_token=tg_token, tg_chat_id=tg_chat_id,
         notify_email=notify_email.strip(),
         schedule_minutes=schedule_minutes, title_keywords=title_keywords.strip(),
+        search_start_date=_validate_search_start_date(search_start_date),
     ))
     db.commit()
     reload_jobs()
@@ -223,6 +246,7 @@ def update_org(
     schedule_minutes: int = Form(60),
     is_active: bool = Form(False),
     title_keywords: str = Form(""),
+    search_start_date: str = Form(""),
     db: Session = Depends(get_db),
 ):
     require_admin(request, db)
@@ -235,6 +259,7 @@ def update_org(
     org.schedule_minutes = schedule_minutes
     org.is_active = is_active
     org.title_keywords = title_keywords.strip()
+    org.search_start_date = _validate_search_start_date(search_start_date)
     db.commit()
     reload_jobs()
     return RedirectResponse("/settings", status_code=303)
@@ -317,6 +342,8 @@ def plan_page(
     updated: int = 0,
     skipped: int = 0,
     targets: int = 0,
+    plan_deleted: int = 0,
+    targets_deleted: int = 0,
     db: Session = Depends(get_db),
 ):
     user = require_login(request, db)
@@ -360,10 +387,11 @@ def plan_page(
     rows.sort(key=lambda r: (PRIORITY_ORDER.get(r["meta"]["key"], 99), r["pp"].planned_month, _item_no_num(r["pp"].item_no)))
 
     return templates.TemplateResponse("plan.html", {
-        "request": request, "user": user, "orgs": orgs, "org_id": org_id,
+        "request": request, "user": user, "orgs": orgs, "org_by_id": org_by_id, "org_id": org_id,
         "years": years, "year": year, "status": status, "rows": rows,
         "status_counts": status_counts, "month_names": MONTH_NAMES_RU, "status_meta": STATUS_META,
         "import_result": {"created": created, "updated": updated, "skipped": skipped, "targets": targets} if (created or updated or skipped) else None,
+        "delete_result": {"plan_deleted": plan_deleted, "targets_deleted": targets_deleted} if plan_deleted else None,
         "now_year": datetime.now().year,
     })
 
@@ -419,3 +447,19 @@ def plan_rematch(org_id: int, request: Request, db: Session = Depends(get_db)):
     require_login(request, db)
     matched = relink_planned_purchases(db, org_id)
     return {"ok": True, "matched": matched}
+
+
+@app.post("/plan/{org_id}/{year}/delete")
+def plan_delete(org_id: int, year: int, request: Request, db: Session = Depends(get_db)):
+    """Полностью удаляет позиции плана организации за год — например, если
+    случайно загрузили не тот файл (весь ПГЗ компании вместо файла филиала).
+    Обычная повторная загрузка (upsert по "№") лишнее не удаляет, поэтому
+    для отката нужен отдельный явный шаг."""
+    require_admin(request, db)
+    from .pgz_targets import delete_plan
+    result = delete_plan(db, org_id, year)
+    return RedirectResponse(
+        f"/plan?org_id={org_id}&year=0"
+        f"&plan_deleted={result['deleted_purchases']}&targets_deleted={result['deleted_targets']}",
+        status_code=303,
+    )
