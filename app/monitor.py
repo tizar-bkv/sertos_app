@@ -5,9 +5,11 @@
 конкретной Organization, и каждый прогон пишет запись в RunHistory —
 это то, что видит раздел «Мониторинг» в интерфейсе.
 """
+import os
 import re
 import threading
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeoutError
 from sqlalchemy.orm import Session
@@ -18,6 +20,13 @@ from .telegram_utils import tg_send
 from .email_utils import send_email
 from .utils import normalize_amount_str  # реэкспорт: main.py импортирует отсюда
 from .pgz_status import relink_planned_purchases, classify_status_text
+
+# Тот же часовой пояс, что и в scheduler.py (там своя копия константы —
+# импортировать оттуда сюда нельзя, scheduler.py сам импортирует этот модуль,
+# получился бы циклический импорт). Нужен только для меток времени в
+# текстовом логе прогона (run.log_text) — сами даты в БД хранятся в UTC
+# (datetime.utcnow()) и конвертируются в APP_TZ при показе в шаблоне.
+APP_TZ = ZoneInfo(os.getenv("APP_TZ", "Asia/Almaty"))
 
 NAV_TIMEOUT = 60000
 HEADLESS = True
@@ -411,7 +420,7 @@ def run_monitor_for_org(org_id: int):
     log_lines = []
 
     def log(msg: str):
-        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        ts = datetime.now(APP_TZ).strftime("%Y-%m-%d %H:%M:%S")
         line = f"[{ts}] {msg}"
         print(line)
         log_lines.append(line)

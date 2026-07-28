@@ -35,15 +35,23 @@
       </a>
       {% endif %}
     </nav>
-    <div class="px-5 py-4 border-t border-slate-800 text-sm">
-      <div class="font-medium text-white">{{ user.username }}</div>
-      <div class="text-xs text-slate-400 mb-2">{{ 'Администратор' if user.role == 'admin' else 'Наблюдатель' }}</div>
-      <a href="/logout" class="text-xs text-slate-400 hover:text-white underline">Выйти</a>
-    </div>
   </aside>
   <main class="flex-1 overflow-y-auto">
-    <div class="max-w-7xl mx-auto px-8 py-8">
-      {% block content %}{% endblock %}
+    <div class="max-w-7xl mx-auto px-8">
+      <!-- уз/выйти — закреплено в правом верхнем углу контента, не уезжает
+           вниз при длинных страницах (напр. много организаций в Настройках) -->
+      <div class="sticky top-0 z-20 flex justify-end pt-4 pb-2 bg-slate-50/95 backdrop-blur">
+        <div class="bg-white border border-slate-200 rounded-lg shadow-sm px-3 py-1.5 flex items-center gap-3">
+          <div class="text-right leading-tight">
+            <div class="text-sm font-medium text-slate-900">{{ user.username }}</div>
+            <div class="text-[11px] text-slate-500">{{ 'Администратор' if user.role == 'admin' else 'Наблюдатель' }}</div>
+          </div>
+          <a href="/logout" class="text-xs text-slate-400 hover:text-red-600 underline">Выйти</a>
+        </div>
+      </div>
+      <div class="pb-8">
+        {% block content %}{% endblock %}
+      </div>
     </div>
   </main>
 </div>

@@ -3,10 +3,12 @@ from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
+from apscheduler.triggers.cron import CronTrigger
 
 from .database import SessionLocal
 from .models import Organization
 from .monitor import run_monitor_for_org
+from .backup import backup_now
 
 # Часовой пояс задаём явно через встроенный zoneinfo (не через переменную TZ
 # и не через автоопределение tzlocal — оно в контейнерах нестабильно и не
@@ -38,7 +40,8 @@ def reload_jobs():
     """Пересобирает задания планировщика по текущему состоянию БД.
     Вызывать после любого изменения организаций (создание/удаление/интервал)."""
     for job in scheduler.get_jobs():
-        job.remove()
+        if job.id.startswith("org_"):
+            job.remove()
 
     db = SessionLocal()
     orgs = db.query(Organization).filter(Organization.is_active == True).all()  # noqa: E712
@@ -59,3 +62,10 @@ def start_scheduler():
     if not scheduler.running:
         scheduler.start()
     reload_jobs()
+    scheduler.add_job(
+        backup_now,
+        trigger=CronTrigger(hour=3, minute=0),
+        id="daily_backup",
+        replace_existing=True,
+        max_instances=1,
+    )

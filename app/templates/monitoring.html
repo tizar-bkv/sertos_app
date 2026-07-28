@@ -39,7 +39,7 @@
     <div class="text-xs text-slate-500 space-y-1 mb-4">
       <div>БИН: {{ s.org.bin }}</div>
       {% if s.last_run %}
-        <div>Последний запуск: {{ s.last_run.started_at.strftime('%d.%m.%Y %H:%M') }}</div>
+        <div>Последний запуск: {{ s.last_run.started_at | localtime }}</div>
         <div>Найдено лотов: {{ s.last_run.found_count }}</div>
       {% else %}
         <div>Запусков ещё не было</div>
@@ -68,7 +68,7 @@
       <summary class="cursor-pointer flex items-center justify-between text-sm">
         <span>
           <span class="font-medium">{{ org_by_id[r.organization_id].name if r.organization_id in org_by_id else '—' }}</span>
-          <span class="text-slate-500"> — {{ r.started_at.strftime('%d.%m.%Y %H:%M:%S') }}</span>
+          <span class="text-slate-500"> — {{ r.started_at | localtime('%d.%m.%Y %H:%M:%S') }}</span>
         </span>
         <span class="text-xs font-medium px-2 py-0.5 rounded-full
           {% if r.status == 'success' %}bg-emerald-100 text-emerald-700
@@ -112,7 +112,7 @@
           <td class="px-5 py-2 max-w-xs truncate" title="{{ l.name }}">{{ l.name }}</td>
           <td class="px-5 py-2 whitespace-nowrap">{{ l.amount }} ₸</td>
           <td class="px-5 py-2 whitespace-nowrap">{{ l.tru }}</td>
-          <td class="px-5 py-2 whitespace-nowrap">{{ l.sent_at.strftime('%d.%m.%Y %H:%M') }}</td>
+          <td class="px-5 py-2 whitespace-nowrap">{{ l.sent_at | localtime }}</td>
         </tr>
         {% else %}
         <tr><td colspan="7" class="px-5 py-8 text-center text-slate-400">Пока ничего не найдено</td></tr>

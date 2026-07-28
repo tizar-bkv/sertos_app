@@ -1,9 +1,9 @@
 import os
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, Request, Depends, Form, HTTPException, UploadFile, File
-from fastapi.responses import RedirectResponse, HTMLResponse
+from fastapi.responses import RedirectResponse, HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
@@ -14,10 +14,11 @@ from .models import Organization, Target, ProcessedAnnouncement, SentLot, RunHis
 from .auth import hash_password, verify_password, get_current_user, require_login, require_admin
 from .ldap_auth import ldap_authenticate
 from .monitor import run_monitor_for_org, is_org_running
-from .scheduler import start_scheduler, reload_jobs
+from .scheduler import start_scheduler, reload_jobs, APP_TZ
 from .pgz_import import parse_pgz_excel, import_rows
 from .pgz_status import relink_planned_purchases, status_meta_for, MONTH_NAMES_RU, STATUS_META, PRIORITY_ORDER
 from .pgz_targets import sync_targets_from_plan, reset_processed_announcements
+from .backup import backup_now, list_backups, BACKUP_DIR
 
 Base.metadata.create_all(bind=engine)
 ensure_column("targets", "from_pgz", "BOOLEAN DEFAULT 0")
@@ -31,6 +32,22 @@ app = FastAPI(title="СЭРТОС • Мониторинг госзакупок"
 app.add_middleware(SessionMiddleware, secret_key=os.getenv("SECRET_KEY", "dev-secret-change-me"))
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
+
+
+def _localtime(dt, fmt="%d.%m.%Y %H:%M"):
+    """Jinja-фильтр: даты в БД (RunHistory.started_at, SentLot.sent_at и т.п.)
+    хранятся как datetime.utcnow() — наивные, без tzinfo, но фактически UTC.
+    Раньше шаблоны выводили их через .strftime() напрямую, из-за чего в
+    интерфейсе время показывалось в UTC, а не в APP_TZ (Asia/Almaty по
+    умолчанию) — путало на несколько часов. Помечаем как UTC и конвертируем
+    в APP_TZ перед форматированием."""
+    if dt is None:
+        return "—"
+    aware = dt.replace(tzinfo=timezone.utc).astimezone(APP_TZ)
+    return aware.strftime(fmt)
+
+
+templates.env.filters["localtime"] = _localtime
 
 
 @app.on_event("startup")
@@ -186,7 +203,7 @@ def settings_page(request: Request, reset_ok: int = None, db: Session = Depends(
     targets_by_org = {o.id: db.query(Target).filter(Target.organization_id == o.id).all() for o in orgs}
     return templates.TemplateResponse("settings.html", {
         "request": request, "user": user, "orgs": orgs, "users": users, "targets_by_org": targets_by_org,
-        "reset_ok": reset_ok, "now_year": datetime.now().year,
+        "reset_ok": reset_ok, "now_year": datetime.now().year, "backups": list_backups(),
     })
 
 
@@ -220,6 +237,9 @@ def create_org(
     schedule_minutes: int = Form(60),
     title_keywords: str = Form(""),
     search_start_date: str = Form(""),
+    work_hours_start: int = Form(8),
+    work_hours_end: int = Form(18),
+    weekdays_only: bool = Form(False),
     db: Session = Depends(get_db),
 ):
     require_admin(request, db)
@@ -228,6 +248,8 @@ def create_org(
         notify_email=notify_email.strip(),
         schedule_minutes=schedule_minutes, title_keywords=title_keywords.strip(),
         search_start_date=_validate_search_start_date(search_start_date),
+        work_hours_start=work_hours_start, work_hours_end=work_hours_end,
+        weekdays_only=weekdays_only,
     ))
     db.commit()
     reload_jobs()
@@ -247,12 +269,17 @@ def update_org(
     is_active: bool = Form(False),
     title_keywords: str = Form(""),
     search_start_date: str = Form(""),
+    work_hours_start: int = Form(8),
+    work_hours_end: int = Form(18),
+    weekdays_only: bool = Form(False),
     db: Session = Depends(get_db),
 ):
     require_admin(request, db)
     org = db.query(Organization).filter(Organization.id == org_id).first()
     if not org:
         raise HTTPException(404)
+    if work_hours_start < 0 or work_hours_start > 23 or work_hours_end < 1 or work_hours_end > 24 or work_hours_start >= work_hours_end:
+        raise HTTPException(400, "Некорректный диапазон рабочих часов")
     org.name, org.bin = name, bin.strip()
     org.tg_token, org.tg_chat_id = tg_token, tg_chat_id
     org.notify_email = notify_email.strip()
@@ -260,6 +287,9 @@ def update_org(
     org.is_active = is_active
     org.title_keywords = title_keywords.strip()
     org.search_start_date = _validate_search_start_date(search_start_date)
+    org.work_hours_start = work_hours_start
+    org.work_hours_end = work_hours_end
+    org.weekdays_only = weekdays_only
     db.commit()
     reload_jobs()
     return RedirectResponse("/settings", status_code=303)
@@ -328,6 +358,23 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
         db.delete(u)
         db.commit()
     return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/settings/backup/create")
+def create_backup(request: Request, db: Session = Depends(get_db)):
+    require_admin(request, db)
+    backup_now()
+    return RedirectResponse("/settings", status_code=303)
+
+
+@app.get("/settings/backup/download/{filename}")
+def download_backup(filename: str, request: Request, db: Session = Depends(get_db)):
+    require_admin(request, db)
+    # список сверяем с list_backups(), а не с filesystem напрямую — так
+    # запрос вида "../../etc/passwd" просто не найдёт совпадения по имени
+    if filename not in {b["name"] for b in list_backups()}:
+        raise HTTPException(404)
+    return FileResponse(os.path.join(BACKUP_DIR, filename), filename=filename, media_type="application/octet-stream")
 
 
 # ---------------------------------------------------------------- план закупок (ПГЗ)
